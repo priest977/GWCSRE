@@ -8,7 +8,7 @@ public class VehicleWarrantyExpiryBatch implements Database.Batchable<SObject>, 
 
     // Constructor: Initialize the Audit Log Header before batch begins
     public VehicleWarrantyExpiryBatch() {
-        this.jobLogId = BatchLoggerService.startJob('VehicleWarrantyExpiryBatch');
+        this.jobLogId = BatchLoggerService.startJob(GWCS_IntegrationConstants.PROCESS_WARRANTY_EXPIRY);
     }
 
     // 1. START: Query all Active vehicles whose warranty end date has passed
