@@ -61,11 +61,39 @@ public class WarrantyClaimTriggerHandler {
         }
 
         if (
-            !approvedClaimIds.isEmpty() &&
-            !System.isBatch() &&
-            !System.isQueueable()
+            approvedClaimIds.isEmpty() ||
+            System.isBatch() ||
+            System.isQueueable()
         ) {
-            System.enqueueJob(new GWCS_ERPClaimSyncQueueable(approvedClaimIds));
+            return;
+        }
+
+        List<GWCS_Claim_Event__e> eventsToPublish = new List<GWCS_Claim_Event__e>();
+
+        for (Warranty_Claim__c claim : newList) {
+            if (approvedClaimIds.contains(claim.Id)) {
+                eventsToPublish.add(new GWCS_Claim_Event__e(
+                    Claim_Id__c = String.valueOf(claim.Id),
+                    Claim_Number__c = claim.Name,
+                    Event_Type__c = 'CLAIM_APPROVED'
+                ));
+            }
+        }
+
+        if (!eventsToPublish.isEmpty()) {
+            List<Database.SaveResult> publishResults = EventBus.publish(eventsToPublish);
+
+            for (Database.SaveResult publishResult : publishResults) {
+                if (!publishResult.isSuccess()) {
+                    for (Database.Error publishError : publishResult.getErrors()) {
+                        System.debug(
+                            LoggingLevel.ERROR,
+                            'GWCS claim-approved event publish failed: ' +
+                                publishError.getStatusCode() + ' - ' + publishError.getMessage()
+                        );
+                    }
+                }
+            }
         }
     }
 }

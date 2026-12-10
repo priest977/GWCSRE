@@ -1,10 +1,17 @@
 public class GWCS_ERPClaimSyncQueueable implements Queueable, Database.AllowsCallouts {
 
     private Set<Id> claimIds;
+    private Integer retryCount;
 
-    // Constructor: Trigger passes IDs of newly Approved claims
+    // Constructor 1: Default entry (retryCount = 0)
     public GWCS_ERPClaimSyncQueueable(Set<Id> approvedClaimIds) {
+        this(approvedClaimIds, 0);
+    }
+
+    // Constructor 2: Used by Finalizer during auto-retry
+    public GWCS_ERPClaimSyncQueueable(Set<Id> approvedClaimIds, Integer retryCount) {
         this.claimIds = approvedClaimIds;
+        this.retryCount = retryCount;
     }
 
     // JSON Payload Wrapper
@@ -18,6 +25,9 @@ public class GWCS_ERPClaimSyncQueueable implements Queueable, Database.AllowsCal
     }
 
     public void execute(QueueableContext context) {
+        // Attach Safety Net Finalizer first!
+        System.attachFinalizer(new GWCS_ERPQueueableFinalizer(this.claimIds, this.retryCount));
+
         if (claimIds == null || claimIds.isEmpty()) {
             return;
         }
@@ -29,7 +39,6 @@ public class GWCS_ERPClaimSyncQueueable implements Queueable, Database.AllowsCal
             return;
         }
 
-        // Build Named Credential Endpoint: 'callout:ERP_Sync_Endpoint'
         String endpoint = 'callout:' + config.Endpoint_Named_Credential__c;
 
         // 2. Query Approved Claims with Parent Vehicle & Part details
@@ -54,7 +63,7 @@ public class GWCS_ERPClaimSyncQueueable implements Queueable, Database.AllowsCal
         }
 
         String jsonBody = JSON.serialize(payloadList);
-        System.debug('=== OUTBOUND ERP JSON === ' + jsonBody);
+        System.debug('=== OUTBOUND ERP JSON (Attempt ' + (retryCount + 1) + ') === ' + jsonBody);
 
         // 4. Send HTTP POST Callout via Named Credential
         HttpRequest req = new HttpRequest();
@@ -66,21 +75,16 @@ public class GWCS_ERPClaimSyncQueueable implements Queueable, Database.AllowsCal
 
         Http http = new Http();
         String syncResultStatus = 'Failed';
-        String errorMessage = '';
 
         try {
             HttpResponse res = http.send(req);
             System.debug('=== ERP HTTP STATUS === ' + res.getStatusCode());
-            System.debug('=== ERP RESPONSE BODY === ' + res.getBody());
 
             if (res.getStatusCode() >= 200 && res.getStatusCode() < 300) {
                 syncResultStatus = 'Synced';
-            } else {
-                errorMessage = 'HTTP ' + res.getStatusCode() + ': ' + res.getStatus();
             }
         } catch (Exception ex) {
-            errorMessage = 'Callout Exception: ' + ex.getMessage();
-            System.debug('=== CALLOUT ERROR === ' + errorMessage);
+            System.debug('=== CALLOUT ERROR === ' + ex.getMessage());
         }
 
         // 5. Update Sync Status on Claims
